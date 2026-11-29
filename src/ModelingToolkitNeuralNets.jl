@@ -7,7 +7,6 @@ using Symbolics: Symbolics
 using SymbolicUtils: unwrap
 using LuxCore: initialparameters, stateless_apply, outputsize
 using Lux: Lux
-using EnzymeCore: EnzymeRules
 using Random: Xoshiro
 using ComponentArrays: ComponentArray, getaxes, getdata
 using PrecompileTools: @compile_workload, @setup_workload
@@ -74,17 +73,28 @@ function NeuralNetworkBlock(;
         name
     )
     ca = ComponentArray{eltype}(init_params)
-    wrapper = StatelessApplyWrapper{typeof(chain), typeof(ca)}(chain)
+    wrapper = StatelessApplyWrapper{typeof(chain), typeof(ca), Int}(chain, Int(n_output))
+    default_p = Vector(ca)
 
-    @parameters p[1:length(ca)] = Vector(ca) [tunable = true, neuralnetworkps = true]
+    @parameters p[1:length(ca)] = default_p [tunable = true, neuralnetworkps = true]
     @parameters (lux_apply::typeof(wrapper))(..)[1:n_output] = wrapper [tunable = false, neuralnetwork = true]
 
     @variables inputs(t_nounits)[1:n_input] [input = true]
     @variables outputs(t_nounits)[1:n_output] [output = true]
 
     expected_outsz = _try_outputsize(chain, inputs, rng)
-    msg = "The outputsize of the given Lux network ($expected_outsz) does not match `n_output = $n_output`"
-    @assert expected_outsz === nothing || n_output == expected_outsz msg
+    if expected_outsz === nothing
+        try
+            wrapper(zeros(eltype, n_input), default_p)
+        catch e
+            # A value-dependent layer can reject the zero probe. The generated call
+            # still checks the output when it evaluates the layer on actual inputs.
+            e isa DomainError || rethrow()
+        end
+    else
+        msg = "The outputsize of the given Lux network ($expected_outsz) does not match `n_output = $n_output`"
+        @assert n_output == expected_outsz msg
+    end
 
     eqs = [outputs ~ lux_apply(inputs, p)]
 
@@ -95,15 +105,15 @@ function NeuralNetworkBlock(;
 end
 
 # Lux computes `outputsize` by propagating nil arrays through the model, which fails for
-# layers that need real memory, such as `SimpleChainsLayer`. The size is only used for a
-# clearer error message, so skip the check when it cannot be computed. Base reports this as
-# a plain `ErrorException` ("conversion to pointer not defined for ...NilArray..."); any
-# other error, e.g. a `DimensionMismatch` from a wrong `n_input`, is a real model error.
+# layers that need real memory, such as `SimpleChainsLayer`. Only that pointer conversion
+# failure calls for a concrete probe.
 function _try_outputsize(chain, x, rng)
     return try
         only(outputsize(chain, x, rng))
     catch e
-        e isa ErrorException && occursin("NilArray", e.msg) || rethrow()
+        e isa ErrorException &&
+            startswith(e.msg, "conversion to pointer not defined for Lux.NilSizePropagation.NilArray{") ||
+            rethrow()
         nothing
     end
 end
@@ -179,7 +189,7 @@ function SymbolicNeuralNetwork(;
         eltype = Float64
     )
     ca = ComponentArray{eltype}(init_params)
-    wrapper = StatelessApplyWrapper{typeof(chain), typeof(ca)}(chain)
+    wrapper = StatelessApplyWrapper{typeof(chain), typeof(ca), Nothing}(chain, nothing)
 
     p = @parameters $(nn_p_name)[1:length(ca)] = Vector(ca) [tunable = true, neuralnetworkps = true]
     NN = @parameters ($(nn_name)::typeof(wrapper))(..)[1:n_output] = wrapper [tunable = false, neuralnetwork = true]
@@ -187,8 +197,9 @@ function SymbolicNeuralNetwork(;
     return only(NN), only(p)
 end
 
-struct StatelessApplyWrapper{NN, CAT}
+struct StatelessApplyWrapper{NN, CAT, O}
     lux_model::NN
+    n_output::O
 end
 
 function (wrapper::StatelessApplyWrapper{NN, CAT})(
@@ -197,7 +208,13 @@ function (wrapper::StatelessApplyWrapper{NN, CAT})(
     # Rebuild the parameter ComponentArray on `nn_p`'s own storage so device
     # arrays stay on device; convert(CAT, nn_p) is only storage-lax incidentally.
     ps = ComponentArray(getdata(nn_p), getaxes(CAT))
-    return stateless_apply(get_network(wrapper), input, ps)
+    output = stateless_apply(get_network(wrapper), input, ps)
+    if wrapper.n_output !== nothing && input isa AbstractVector
+        # Generated equations index each declared output using one-based indices.
+        output isa AbstractVector && axes(output) == (Base.OneTo(wrapper.n_output),) ||
+            throw(DimensionMismatch("The Lux network must return a vector of length $(wrapper.n_output) with one-based indices"))
+    end
+    return output
 end
 
 function (wrapper::StatelessApplyWrapper)(input::Number, nn_p::AbstractVector)

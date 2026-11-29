@@ -8,6 +8,7 @@ run_tests(;
         @safetestset "MTK model macro compatibility" include("macro.jl")
         @safetestset "Symbolic Neural Network Macro" include("symbolicnn_macro.jl")
         @safetestset "Neural Network Parameter Metadata" include("nn_ps_accessors.jl")
+        @safetestset "Enzyme" include("enzyme.jl")
         return @safetestset "Reported issues" include("reported_issues.jl")
     end,
     groups = Dict(

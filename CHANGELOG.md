@@ -11,17 +11,12 @@
 
 ## Improvements
 
-  - `multi_layer_feed_forward` scales the last layer's initial weights with a callable
-    struct (`ScaledInit`, marked inactive for Enzyme) instead of a closure capturing the
-    scale. Its chains are now constant for Enzyme, so Enzyme no longer shadows and
-    rebuilds them on every gradient evaluation. The initial weights are unchanged.
   - `NeuralNetworkBlock` now rebuilds its parameter `ComponentArray` on the storage of
     `p`, so device arrays stay on device (same as `SymbolicNeuralNetwork` since #162).
   - `get_nn_chain` now works on the `lux_apply` parameter of a `NeuralNetworkBlock`.
-  - `NeuralNetworkBlock` no longer fails for models whose output size Lux cannot infer
-    with `outputsize`, such as models converted with `ToSimpleChainsAdaptor`; the
-    output size check is skipped for them. A wrong `n_input` still errors at construction.
-  - EnzymeCore is now a direct dependency, used to mark `ScaledInit` as inactive.
+  - `NeuralNetworkBlock` uses concrete size validation for layers that require real
+    memory, including models converted with `ToSimpleChainsAdaptor`. The generated
+    network call checks the output shape before the equations index the output.
 
 # ModelingToolkitNeuralNets v2
 
