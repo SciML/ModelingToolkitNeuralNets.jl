@@ -85,21 +85,14 @@ function NeuralNetworkBlock(;
     expected_outsz = _try_outputsize(chain, inputs, rng)
     if expected_outsz === nothing
         fixed_width = _fixed_output_width(chain)
-        if fixed_width !== nothing && fixed_width != n_output
-            throw(DimensionMismatch("The Lux network has $fixed_width outputs, but n_output is $n_output"))
-        end
-        probe_input = zeros(eltype, n_input)
-        probe_output = try
-            Some(_apply_network(wrapper, probe_input, default_p))
-        catch e
-            # A layer can reject the synthetic input on value-domain grounds.
-            # The generated call checks the output on actual inputs in that case.
-            e isa Union{ArgumentError, DomainError} || rethrow()
-            nothing
-        end
-        # SimpleChains computes output dimensions from its layers and input shape.
-        if probe_output !== nothing && chain isa Lux.SimpleChainsLayer
-            _check_output_shape(something(probe_output), wrapper.n_output)
+        if fixed_width !== nothing
+            fixed_width == n_output ||
+                throw(DimensionMismatch("The Lux network has $fixed_width outputs, but n_output is $n_output"))
+            _probe_concrete_output(wrapper, eltype, n_input, default_p)
+        elseif chain isa Lux.SimpleChainsLayer
+            # SimpleChains computes output dimensions from its layers and input shape.
+            probe_output = _probe_concrete_output(wrapper, eltype, n_input, default_p)
+            probe_output === nothing || _check_output_shape(something(probe_output), wrapper.n_output)
         end
     else
         msg = "The outputsize of the given Lux network ($expected_outsz) does not match `n_output = $n_output`"
@@ -132,6 +125,19 @@ _fixed_output_width(::Any) = nothing
 _fixed_output_width(layer::Lux.Dense) = _num_layer_outputs(layer)
 function _fixed_output_width(chain::Lux.Chain)
     return isempty(chain.layers) ? nothing : _fixed_output_width(last(chain.layers))
+end
+
+function _probe_concrete_output(wrapper, eltype, n_input, p)
+    input = zeros(eltype, n_input)
+    return try
+        Some(_apply_network(wrapper, input, p))
+    catch e
+        # Custom layers can reject synthetic values in arbitrary ways. An explicit
+        # dimension error still propagates, as do interrupts and resource failures.
+        e isa Union{DimensionMismatch, InterruptException, OutOfMemoryError, StackOverflowError} &&
+            rethrow()
+        nothing
+    end
 end
 
 # added to avoid a breaking change from moving n_input & n_output in kwargs

@@ -224,6 +224,22 @@ end
     )
     @test only(solve_with_network(positive_input_network).u[end]) ≈ 3.75
 
+    checked_input_chain = Lux.Chain(
+        Lux.WrappedFunction(
+            x -> begin
+                pointer(x)
+                @assert first(x) > 0
+                return x
+            end
+        ),
+        Lux.Dense(2 => 2)
+    )
+    checked_input_network = NeuralNetworkBlock(
+        2, 2; chain = checked_input_chain, init_params, name = :nn
+    )
+    @test only(solve_with_network(checked_input_network).u[end]) ≈ 3.75
+    @test_throws AssertionError solve_with_network(checked_input_network, (0.0, 0.5))
+
     # A final Dense layer fixes the width even when a prior layer can change the rank.
     batched_probe_chain = Lux.Chain(
         Lux.WrappedFunction(x -> (pointer(x); iszero(first(x)) ? reshape(x, :, 1) : x)),
