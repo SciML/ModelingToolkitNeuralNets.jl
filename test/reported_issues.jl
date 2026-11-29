@@ -127,7 +127,7 @@ end
     @test wrapper(x_dev, θ_dev_ca) isa JLArray{Float64, 1}
 
     # NeuralNetworkBlock uses the same wrapper, so it gets the same reconstruction.
-    @named nn = NeuralNetworkBlock(1, 1; chain, rng = StableRNG(161))
+    @named nn = NeuralNetworkBlock(; n_input = 1, n_output = 1, chain, rng = StableRNG(161))
     block_wrapper = ModelingToolkit.getdefault(nn.lux_apply)
     θ_block = Vector(ModelingToolkit.getdefault(nn.p))
     @test θ_block == θ
@@ -137,31 +137,35 @@ end
 
 @testset "NeuralNetworkBlock with layers that need real memory" begin
     # Lux's `outputsize` propagates nil arrays, which fails for layers that take a
-    # pointer to their input (e.g. `SimpleChainsLayer`). The output size check is
-    # only for a clearer error message, so it must not block construction.
+    # pointer to their input (e.g. `SimpleChainsLayer`). The block then evaluates the
+    # network once to check `n_output`.
     chain = Lux.Chain(
         Lux.WrappedFunction(x -> (pointer(x); x)),
         multi_layer_feed_forward(2, 2)
     )
     @test_throws Exception Lux.outputsize(chain, zeros(2), StableRNG(1))
-    @named nn = NeuralNetworkBlock(2, 2; chain, rng = StableRNG(1))
+    @named nn = NeuralNetworkBlock(; n_input = 2, n_output = 2, chain, rng = StableRNG(1))
     wrapper = ModelingToolkit.getdefault(nn.lux_apply)
     @test length(wrapper([0.1, 0.2], Vector(ModelingToolkit.getdefault(nn.p)))) == 2
+    @test_throws AssertionError NeuralNetworkBlock(; n_input = 2, n_output = 1, chain, name = :nn)
+    @test_throws AssertionError NeuralNetworkBlock(; n_input = 2, n_output = 3, chain, name = :nn)
 
     # The check still applies when the size can be computed.
-    @test_throws AssertionError NeuralNetworkBlock(
-        2, 3; chain = multi_layer_feed_forward(2, 2), name = :nn
+    @test_throws AssertionError NeuralNetworkBlock(;
+        n_input = 2, n_output = 3, chain = multi_layer_feed_forward(2, 2), name = :nn
     )
     # A wrong `n_input` must still fail at construction, not only later in `solve`.
-    @test_throws DimensionMismatch NeuralNetworkBlock(
-        3, 2; chain = multi_layer_feed_forward(2, 2), name = :nn
+    # The error comes from evaluating the network, so its type depends on the matmul
+    # backend: LoopVectorization (loaded with SimpleChains) throws an `ErrorException`.
+    @test_throws Exception NeuralNetworkBlock(;
+        n_input = 3, n_output = 2, chain = multi_layer_feed_forward(2, 2), name = :nn
     )
 end
 
 @testset "NeuralNetworkBlock with a SimpleChains model" begin
     lux_chain = Lux.Chain(Lux.Dense(2 => 4, tanh), Lux.Dense(4 => 2))
     chain = ToSimpleChainsAdaptor((2,))(lux_chain)
-    @named nn = NeuralNetworkBlock(2, 2; chain, rng = StableRNG(1))
+    @named nn = NeuralNetworkBlock(; n_input = 2, n_output = 2, chain, rng = StableRNG(1))
     wrapper = ModelingToolkit.getdefault(nn.lux_apply)
     θ = Vector(ModelingToolkit.getdefault(nn.p))
     ps, st = Lux.setup(StableRNG(1), chain)
@@ -170,5 +174,7 @@ end
     @test wrapper(x, θ) ≈ first(chain(x, ps, st))
 
     # SimpleChains reports a wrong input size as an `ArgumentError`.
-    @test_throws ArgumentError NeuralNetworkBlock(3, 2; chain, name = :nn)
+    @test_throws ArgumentError NeuralNetworkBlock(; n_input = 3, n_output = 2, chain, name = :nn)
+    @test_throws AssertionError NeuralNetworkBlock(; n_input = 2, n_output = 1, chain, name = :nn)
+    @test_throws AssertionError NeuralNetworkBlock(; n_input = 2, n_output = 3, chain, name = :nn)
 end

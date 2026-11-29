@@ -70,7 +70,7 @@ let
     )
     @variables x(t) = 3.1 y(t) = 1.5
     @parameters α = 1.3 [tunable = false] δ = 1.8 [tunable = false]
-    @named nn = NeuralNetworkBlock(2, 2; chain)
+    @named nn = NeuralNetworkBlock(; n_input = 2, n_output = 2, chain)
     eqs = [
         D(x) ~ α * x + nn.outputs[1],
         D(y) ~ -δ * y + nn.outputs[2],

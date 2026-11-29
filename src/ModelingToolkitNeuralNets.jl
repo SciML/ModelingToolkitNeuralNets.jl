@@ -29,23 +29,25 @@ include("nn_par_accessors.jl")
         init_params = initialparameters(rng, chain),
         eltype = Float64,
         name)
-    NeuralNetworkBlock(n_input, n_output = 1; kwargs...)
 
 Create a ModelingToolkit component system that evaluates a Lux neural network.
 
-# Arguments
+# Keyword Arguments
 
   - `n_input`: Number of scalar inputs accepted by the network.
   - `n_output`: Number of scalar outputs produced by the network.
-
-# Keyword Arguments
-
   - `chain`: Lux model to call from the generated symbolic equations.
   - `rng`: Random number generator used to initialize parameters and query the Lux output size.
   - `init_params`: Initial Lux parameter container. It is flattened into the tunable
     parameter vector `p`.
   - `eltype`: Element type used for the stored `ComponentArray` parameter values.
   - `name`: Required ModelingToolkit component name.
+
+`n_output` is checked against the network with `Lux.outputsize`. For models where that
+fails, such as models converted with `ToSimpleChainsAdaptor`, the network is evaluated
+once on `zeros(eltype, n_input)` with `init_params` instead. `n_input` cannot be checked
+in general: a mismatch is only caught if the network itself rejects inputs of length
+`n_input`, as `Lux.Dense` does.
 
 # Returns
 
@@ -59,7 +61,7 @@ stores the Lux model (see [`get_network`](@ref)).
 using Lux, ModelingToolkitBase, ModelingToolkitNeuralNets, Random
 
 chain = multi_layer_feed_forward(2, 1; width = 8, depth = 2)
-@named nn = NeuralNetworkBlock(2, 1; chain, rng = Xoshiro(0))
+@named nn = NeuralNetworkBlock(; n_input = 2, n_output = 1, chain, rng = Xoshiro(0))
 
 length(nn.inputs) == 2
 length(nn.outputs) == 1
@@ -82,9 +84,16 @@ function NeuralNetworkBlock(;
     @variables inputs(t_nounits)[1:n_input] [input = true]
     @variables outputs(t_nounits)[1:n_output] [output = true]
 
-    expected_outsz = _try_outputsize(chain, inputs, rng)
+    # Lux computes `outputsize` by propagating nil arrays through the model, which fails
+    # for layers that need real memory, such as `SimpleChainsLayer`. Evaluate the network
+    # once instead. A real model error, such as a wrong `n_input`, is thrown again there.
+    expected_outsz = try
+        only(outputsize(chain, inputs, rng))
+    catch
+        length(wrapper(zeros(eltype, n_input), Vector(ca)))
+    end
     msg = "The outputsize of the given Lux network ($expected_outsz) does not match `n_output = $n_output`"
-    @assert expected_outsz === nothing || n_output == expected_outsz msg
+    @assert n_output == expected_outsz msg
 
     eqs = [outputs ~ lux_apply(inputs, p)]
 
@@ -92,26 +101,6 @@ function NeuralNetworkBlock(;
         eqs, t_nounits, [inputs, outputs], [lux_apply, p]; name
     )
     return ude_comp
-end
-
-# Lux computes `outputsize` by propagating nil arrays through the model, which fails for
-# layers that need real memory, such as `SimpleChainsLayer`. The size is only used for a
-# clearer error message, so skip the check when it cannot be computed. Base reports this as
-# a plain `ErrorException` ("conversion to pointer not defined for ...NilArray..."); any
-# other error, e.g. a `DimensionMismatch` from a wrong `n_input`, is a real model error.
-function _try_outputsize(chain, x, rng)
-    return try
-        only(outputsize(chain, x, rng))
-    catch e
-        e isa ErrorException && occursin("NilArray", e.msg) || rethrow()
-        nothing
-    end
-end
-
-# added to avoid a breaking change from moving n_input & n_output in kwargs
-# https://github.com/SciML/ModelingToolkitNeuralNets.jl/issues/32
-function NeuralNetworkBlock(n_input, n_output = 1; kwargs...)
-    return NeuralNetworkBlock(; n_input, n_output, kwargs...)
 end
 
 """

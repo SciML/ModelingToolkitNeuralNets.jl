@@ -37,7 +37,7 @@ if CUDA.functional()
     end
 
     @testset "NeuralNetworkBlock on CuArrays" begin
-        nn = NeuralNetworkBlock(2, 1; chain, rng = StableRNG(161), name = :nn)
+        nn = NeuralNetworkBlock(; n_input = 2, n_output = 1, chain, rng = StableRNG(161), name = :nn)
         test_wrapper_on_device(getdefault(nn.lux_apply), Vector(getdefault(nn.p)))
     end
 else

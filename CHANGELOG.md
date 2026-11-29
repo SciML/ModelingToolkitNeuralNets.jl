@@ -7,6 +7,8 @@
     removed and the equation is now `outputs ~ lux_apply(inputs, p)`.
     To evaluate the network outside the system, use `nn = sol.ps[sys.nn.lux_apply]`
     and call `nn(input, p)`, or get the Lux model with `get_nn_chain(sys.nn.lux_apply)`.
+  - The positional `NeuralNetworkBlock(n_input, n_output; kwargs...)` method was removed.
+    Pass them as keywords: `NeuralNetworkBlock(; n_input, n_output, kwargs...)`.
   - Lux 1.31.5 or newer is required, the first release that allows SimpleChains 0.5.
 
 ## Improvements
@@ -19,8 +21,8 @@
     `p`, so device arrays stay on device (same as `SymbolicNeuralNetwork` since #162).
   - `get_nn_chain` now works on the `lux_apply` parameter of a `NeuralNetworkBlock`.
   - `NeuralNetworkBlock` no longer fails for models whose output size Lux cannot infer
-    with `outputsize`, such as models converted with `ToSimpleChainsAdaptor`; the
-    output size check is skipped for them. A wrong `n_input` still errors at construction.
+    with `outputsize`, such as models converted with `ToSimpleChainsAdaptor`. For them,
+    the network is evaluated once at construction to check `n_output`.
   - EnzymeCore is now a direct dependency, used to mark `ScaledInit` as inactive.
 
 # ModelingToolkitNeuralNets v2
