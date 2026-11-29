@@ -213,7 +213,7 @@ end
 
     positive_input_chain = Lux.Chain(
         Lux.WrappedFunction(
-            x -> (pointer(x); first(x) > 0 ? x : throw(DomainError(first(x))))
+            x -> (pointer(x); first(x) > 0 ? x : throw(ArgumentError("Expected a positive first input")))
         ),
         Lux.Dense(2 => 2)
     )
@@ -226,6 +226,11 @@ end
         @test_throws DimensionMismatch NeuralNetworkBlock(
             2, n_output; chain, init_params, name = :nn
         )
+
+        restricted_network = NeuralNetworkBlock(
+            2, n_output; chain = positive_input_chain, init_params, name = :nn
+        )
+        @test_throws DimensionMismatch solve_with_network(restricted_network)
 
         # The sizing probe sees the declared shape, but the generated RHS sees two channels.
         dynamic_chain = Lux.Chain(

@@ -84,13 +84,16 @@ function NeuralNetworkBlock(;
 
     expected_outsz = _try_outputsize(chain, inputs, rng)
     if expected_outsz === nothing
-        try
-            wrapper(zeros(eltype, n_input), default_p)
+        probe_input = zeros(eltype, n_input)
+        probe_output = try
+            Some(_apply_network(wrapper, probe_input, default_p))
         catch e
-            # A value-dependent layer can reject the zero probe. The generated call
-            # still checks the output when it evaluates the layer on actual inputs.
-            e isa DomainError || rethrow()
+            # A layer can reject the synthetic input on value-domain grounds.
+            # The generated call checks the output on actual inputs in that case.
+            e isa Union{ArgumentError, DomainError} || rethrow()
+            nothing
         end
+        probe_output === nothing || _check_output_shape(something(probe_output), wrapper.n_output)
     else
         msg = "The outputsize of the given Lux network ($expected_outsz) does not match `n_output = $n_output`"
         @assert n_output == expected_outsz msg
@@ -202,17 +205,28 @@ struct StatelessApplyWrapper{NN, CAT, O}
     n_output::O
 end
 
-function (wrapper::StatelessApplyWrapper{NN, CAT})(
-        input::AbstractArray, nn_p::AbstractVector
+function _apply_network(
+        wrapper::StatelessApplyWrapper{NN, CAT}, input, nn_p
     ) where {NN, CAT}
     # Rebuild the parameter ComponentArray on `nn_p`'s own storage so device
     # arrays stay on device; convert(CAT, nn_p) is only storage-lax incidentally.
     ps = ComponentArray(getdata(nn_p), getaxes(CAT))
-    output = stateless_apply(get_network(wrapper), input, ps)
+    return stateless_apply(get_network(wrapper), input, ps)
+end
+
+function _check_output_shape(output, n_output)
+    # Generated equations index each declared output using one-based indices.
+    output isa AbstractVector && axes(output) == (Base.OneTo(n_output),) ||
+        throw(DimensionMismatch("The Lux network must return a vector of length $n_output with one-based indices"))
+    return nothing
+end
+
+function (wrapper::StatelessApplyWrapper)(
+        input::AbstractArray, nn_p::AbstractVector
+    )
+    output = _apply_network(wrapper, input, nn_p)
     if wrapper.n_output !== nothing && input isa AbstractVector
-        # Generated equations index each declared output using one-based indices.
-        output isa AbstractVector && axes(output) == (Base.OneTo(wrapper.n_output),) ||
-            throw(DimensionMismatch("The Lux network must return a vector of length $(wrapper.n_output) with one-based indices"))
+        _check_output_shape(output, wrapper.n_output)
     end
     return output
 end
