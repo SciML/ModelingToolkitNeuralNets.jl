@@ -84,6 +84,10 @@ function NeuralNetworkBlock(;
 
     expected_outsz = _try_outputsize(chain, inputs, rng)
     if expected_outsz === nothing
+        fixed_width = _fixed_output_width(chain)
+        if fixed_width !== nothing && fixed_width != n_output
+            throw(DimensionMismatch("The Lux network has $fixed_width outputs, but n_output is $n_output"))
+        end
         probe_input = zeros(eltype, n_input)
         probe_output = try
             Some(_apply_network(wrapper, probe_input, default_p))
@@ -93,7 +97,10 @@ function NeuralNetworkBlock(;
             e isa Union{ArgumentError, DomainError} || rethrow()
             nothing
         end
-        probe_output === nothing || _check_output_shape(something(probe_output), wrapper.n_output)
+        # SimpleChains computes output dimensions from its layers and input shape.
+        if probe_output !== nothing && chain isa Lux.SimpleChainsLayer
+            _check_output_shape(something(probe_output), wrapper.n_output)
+        end
     else
         msg = "The outputsize of the given Lux network ($expected_outsz) does not match `n_output = $n_output`"
         @assert n_output == expected_outsz msg
@@ -119,6 +126,12 @@ function _try_outputsize(chain, x, rng)
             rethrow()
         nothing
     end
+end
+
+_fixed_output_width(::Any) = nothing
+_fixed_output_width(layer::Lux.Dense) = _num_layer_outputs(layer)
+function _fixed_output_width(chain::Lux.Chain)
+    return isempty(chain.layers) ? nothing : _fixed_output_width(last(chain.layers))
 end
 
 # added to avoid a breaking change from moving n_input & n_output in kwargs
