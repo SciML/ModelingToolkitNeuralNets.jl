@@ -14,9 +14,13 @@
   - `NeuralNetworkBlock` now rebuilds its parameter `ComponentArray` on the storage of
     `p`, so device arrays stay on device (same as `SymbolicNeuralNetwork` since #162).
   - `get_nn_chain` now works on the `lux_apply` parameter of a `NeuralNetworkBlock`.
-  - `NeuralNetworkBlock` uses concrete size validation for layers that require real
-    memory, including models converted with `ToSimpleChainsAdaptor`. The generated
-    network call checks the output shape before the equations index the output.
+  - `NeuralNetworkBlock` supports layers that require real memory, including models
+    converted with `ToSimpleChainsAdaptor`. It checks known dimensions at construction
+    and validates the result of each generated network call before output indexing.
+  - The default initializer retains its existing Enzyme shadow behavior until the
+    extension API is public. In a 2 → 2 → 1 CPU probe, the parameter gradient with
+    shadow creation took about 4.4 μs and 77 allocations. The experimental rule
+    took about 2.35 μs and 26 allocations.
 
 # ModelingToolkitNeuralNets v2
 

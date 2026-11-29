@@ -163,6 +163,14 @@ end
     @test_throws ErrorException("unexpected NilArray failure") NeuralNetworkBlock(
         2, 2; chain = broken_chain, name = :nn
     )
+
+    known_input_chain = Lux.Chain(
+        Lux.Dense(2 => 2), Lux.WrappedFunction(x -> (pointer(x); x))
+    )
+    @test NeuralNetworkBlock(2, 2; chain = known_input_chain, name = :nn) isa System
+    @test_throws DimensionMismatch NeuralNetworkBlock(
+        3, 2; chain = known_input_chain, name = :nn
+    )
 end
 
 @testset "NeuralNetworkBlock with a SimpleChains model" begin
@@ -188,8 +196,7 @@ function solve_with_network(nn, input = (0.25, 0.5))
     @variables integrated_output(t)
     eqs = [
         D(integrated_output) ~ sum(nn.outputs[i] for i in eachindex(nn.outputs)),
-        nn.inputs[1] ~ input[1],
-        nn.inputs[2] ~ input[2],
+        (nn.inputs[i] ~ value for (i, value) in enumerate(input))...,
     ]
     @mtkcompile sys = System(eqs, t; systems = [nn])
     prob = ODEProblem{true, SciMLBase.FullSpecialize}(
@@ -209,7 +216,8 @@ end
     sol = solve_with_network(network)
     @test SciMLBase.successful_retcode(sol)
     @test only(sol.u[end]) ≈ 3.75
-    @test_throws DimensionMismatch NeuralNetworkBlock(3, 2; chain, init_params, name = :nn)
+    wrong_input_network = NeuralNetworkBlock(3, 2; chain, init_params, name = :nn)
+    @test_throws DimensionMismatch solve_with_network(wrong_input_network, (0.25, 0.5, 0.75))
 
     positive_input_chain = Lux.Chain(
         Lux.WrappedFunction(
@@ -239,6 +247,16 @@ end
     )
     @test only(solve_with_network(checked_input_network).u[end]) ≈ 3.75
     @test_throws AssertionError solve_with_network(checked_input_network, (0.0, 0.5))
+
+    resized_input_chain = Lux.Chain(
+        Lux.WrappedFunction(x -> (pointer(x); iszero(first(x)) ? reshape(x, 3) : x)),
+        Lux.Dense(2 => 2)
+    )
+    resized_input_network = NeuralNetworkBlock(
+        2, 2; chain = resized_input_chain, init_params, name = :nn
+    )
+    @test only(solve_with_network(resized_input_network).u[end]) ≈ 3.75
+    @test_throws DimensionMismatch solve_with_network(resized_input_network, (0.0, 0.5))
 
     # A final Dense layer fixes the width even when a prior layer can change the rank.
     batched_probe_chain = Lux.Chain(

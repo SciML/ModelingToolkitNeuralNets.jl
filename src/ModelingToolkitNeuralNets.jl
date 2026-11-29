@@ -46,6 +46,9 @@ Create a ModelingToolkit component system that evaluates a Lux neural network.
   - `eltype`: Element type used for the stored `ComponentArray` parameter values.
   - `name`: Required ModelingToolkit component name.
 
+Dimension errors that Lux can infer are reported at construction. Value-dependent
+layers that require concrete inputs are validated when the network is evaluated.
+
 # Returns
 
 A `System` with input variables `inputs`, output variables `outputs`, tunable
@@ -88,7 +91,6 @@ function NeuralNetworkBlock(;
         if fixed_width !== nothing
             fixed_width == n_output ||
                 throw(DimensionMismatch("The Lux network has $fixed_width outputs, but n_output is $n_output"))
-            _probe_concrete_output(wrapper, eltype, n_input, default_p)
         elseif chain isa Lux.SimpleChainsLayer
             # SimpleChains computes output dimensions from its layers and input shape.
             probe_output = _probe_concrete_output(wrapper, eltype, n_input, default_p)
@@ -132,9 +134,9 @@ function _probe_concrete_output(wrapper, eltype, n_input, p)
     return try
         Some(_apply_network(wrapper, input, p))
     catch e
-        # Custom layers can reject synthetic values in arbitrary ways. An explicit
-        # dimension error still propagates, as do interrupts and resource failures.
-        e isa Union{DimensionMismatch, InterruptException, OutOfMemoryError, StackOverflowError} &&
+        # A synthetic input can fail during evaluation of a user-supplied activation.
+        # Dimension inference and the actual generated call report their own errors.
+        e isa Union{InterruptException, OutOfMemoryError, StackOverflowError} &&
             rethrow()
         nothing
     end
