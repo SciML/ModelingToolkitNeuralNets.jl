@@ -7,7 +7,6 @@ using Symbolics: Symbolics
 using SymbolicUtils: unwrap
 using LuxCore: initialparameters, stateless_apply, outputsize
 using Lux: Lux
-using EnzymeCore: EnzymeRules
 using Random: Xoshiro
 using ComponentArrays: ComponentArray, getaxes, getdata
 using PrecompileTools: @compile_workload, @setup_workload
@@ -47,6 +46,9 @@ Create a ModelingToolkit component system that evaluates a Lux neural network.
   - `eltype`: Element type used for the stored `ComponentArray` parameter values.
   - `name`: Required ModelingToolkit component name.
 
+Dimension errors that Lux can infer are reported at construction. Value-dependent
+layers that require concrete inputs are validated when the network is evaluated.
+
 # Returns
 
 A `System` with input variables `inputs`, output variables `outputs`, tunable
@@ -74,17 +76,30 @@ function NeuralNetworkBlock(;
         name
     )
     ca = ComponentArray{eltype}(init_params)
-    wrapper = StatelessApplyWrapper{typeof(chain), typeof(ca)}(chain)
+    wrapper = StatelessApplyWrapper{typeof(chain), typeof(ca), Int}(chain, Int(n_output))
+    default_p = Vector(ca)
 
-    @parameters p[1:length(ca)] = Vector(ca) [tunable = true, neuralnetworkps = true]
+    @parameters p[1:length(ca)] = default_p [tunable = true, neuralnetworkps = true]
     @parameters (lux_apply::typeof(wrapper))(..)[1:n_output] = wrapper [tunable = false, neuralnetwork = true]
 
     @variables inputs(t_nounits)[1:n_input] [input = true]
     @variables outputs(t_nounits)[1:n_output] [output = true]
 
     expected_outsz = _try_outputsize(chain, inputs, rng)
-    msg = "The outputsize of the given Lux network ($expected_outsz) does not match `n_output = $n_output`"
-    @assert expected_outsz === nothing || n_output == expected_outsz msg
+    if expected_outsz === nothing
+        fixed_width = _fixed_output_width(chain)
+        if fixed_width !== nothing
+            fixed_width == n_output ||
+                throw(DimensionMismatch("The Lux network has $fixed_width outputs, but n_output is $n_output"))
+        elseif chain isa Lux.SimpleChainsLayer
+            # SimpleChains computes output dimensions from its layers and input shape.
+            probe_output = _probe_concrete_output(wrapper, eltype, n_input, default_p)
+            probe_output === nothing || _check_output_shape(something(probe_output), wrapper.n_output)
+        end
+    else
+        msg = "The outputsize of the given Lux network ($expected_outsz) does not match `n_output = $n_output`"
+        @assert n_output == expected_outsz msg
+    end
 
     eqs = [outputs ~ lux_apply(inputs, p)]
 
@@ -95,15 +110,34 @@ function NeuralNetworkBlock(;
 end
 
 # Lux computes `outputsize` by propagating nil arrays through the model, which fails for
-# layers that need real memory, such as `SimpleChainsLayer`. The size is only used for a
-# clearer error message, so skip the check when it cannot be computed. Base reports this as
-# a plain `ErrorException` ("conversion to pointer not defined for ...NilArray..."); any
-# other error, e.g. a `DimensionMismatch` from a wrong `n_input`, is a real model error.
+# layers that need real memory, such as `SimpleChainsLayer`. Only that pointer conversion
+# failure calls for a concrete probe.
 function _try_outputsize(chain, x, rng)
     return try
         only(outputsize(chain, x, rng))
     catch e
-        e isa ErrorException && occursin("NilArray", e.msg) || rethrow()
+        e isa ErrorException &&
+            startswith(e.msg, "conversion to pointer not defined for Lux.NilSizePropagation.NilArray{") ||
+            rethrow()
+        nothing
+    end
+end
+
+_fixed_output_width(::Any) = nothing
+_fixed_output_width(layer::Lux.Dense) = _num_layer_outputs(layer)
+function _fixed_output_width(chain::Lux.Chain)
+    return isempty(chain.layers) ? nothing : _fixed_output_width(last(chain.layers))
+end
+
+function _probe_concrete_output(wrapper, eltype, n_input, p)
+    input = zeros(eltype, n_input)
+    return try
+        Some(_apply_network(wrapper, input, p))
+    catch e
+        # A synthetic input can fail during evaluation of a user-supplied activation.
+        # Dimension inference and the actual generated call report their own errors.
+        e isa Union{InterruptException, OutOfMemoryError, StackOverflowError} &&
+            rethrow()
         nothing
     end
 end
@@ -179,7 +213,7 @@ function SymbolicNeuralNetwork(;
         eltype = Float64
     )
     ca = ComponentArray{eltype}(init_params)
-    wrapper = StatelessApplyWrapper{typeof(chain), typeof(ca)}(chain)
+    wrapper = StatelessApplyWrapper{typeof(chain), typeof(ca), Nothing}(chain, nothing)
 
     p = @parameters $(nn_p_name)[1:length(ca)] = Vector(ca) [tunable = true, neuralnetworkps = true]
     NN = @parameters ($(nn_name)::typeof(wrapper))(..)[1:n_output] = wrapper [tunable = false, neuralnetwork = true]
@@ -187,17 +221,35 @@ function SymbolicNeuralNetwork(;
     return only(NN), only(p)
 end
 
-struct StatelessApplyWrapper{NN, CAT}
+struct StatelessApplyWrapper{NN, CAT, O}
     lux_model::NN
+    n_output::O
 end
 
-function (wrapper::StatelessApplyWrapper{NN, CAT})(
-        input::AbstractArray, nn_p::AbstractVector
+function _apply_network(
+        wrapper::StatelessApplyWrapper{NN, CAT}, input, nn_p
     ) where {NN, CAT}
     # Rebuild the parameter ComponentArray on `nn_p`'s own storage so device
     # arrays stay on device; convert(CAT, nn_p) is only storage-lax incidentally.
     ps = ComponentArray(getdata(nn_p), getaxes(CAT))
     return stateless_apply(get_network(wrapper), input, ps)
+end
+
+function _check_output_shape(output, n_output)
+    # Generated equations index each declared output using one-based indices.
+    output isa AbstractVector && axes(output) == (Base.OneTo(n_output),) ||
+        throw(DimensionMismatch("The Lux network must return a vector of length $n_output with one-based indices"))
+    return nothing
+end
+
+function (wrapper::StatelessApplyWrapper)(
+        input::AbstractArray, nn_p::AbstractVector
+    )
+    output = _apply_network(wrapper, input, nn_p)
+    if wrapper.n_output !== nothing && input isa AbstractVector
+        _check_output_shape(output, wrapper.n_output)
+    end
+    return output
 end
 
 function (wrapper::StatelessApplyWrapper)(input::Number, nn_p::AbstractVector)

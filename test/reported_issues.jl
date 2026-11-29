@@ -137,8 +137,8 @@ end
 
 @testset "NeuralNetworkBlock with layers that need real memory" begin
     # Lux's `outputsize` propagates nil arrays, which fails for layers that take a
-    # pointer to their input (e.g. `SimpleChainsLayer`). The output size check is
-    # only for a clearer error message, so it must not block construction.
+    # pointer to their input (e.g. `SimpleChainsLayer`). The block sizes these
+    # layers using a concrete input instead.
     chain = Lux.Chain(
         Lux.WrappedFunction(x -> (pointer(x); x)),
         multi_layer_feed_forward(2, 2)
@@ -156,6 +156,21 @@ end
     @test_throws DimensionMismatch NeuralNetworkBlock(
         3, 2; chain = multi_layer_feed_forward(2, 2), name = :nn
     )
+
+    broken_chain = Lux.Chain(
+        Lux.WrappedFunction(_ -> error("unexpected NilArray failure")), Lux.Dense(2 => 2)
+    )
+    @test_throws ErrorException("unexpected NilArray failure") NeuralNetworkBlock(
+        2, 2; chain = broken_chain, name = :nn
+    )
+
+    known_input_chain = Lux.Chain(
+        Lux.Dense(2 => 2), Lux.WrappedFunction(x -> (pointer(x); x))
+    )
+    @test NeuralNetworkBlock(2, 2; chain = known_input_chain, name = :nn) isa System
+    @test_throws DimensionMismatch NeuralNetworkBlock(
+        3, 2; chain = known_input_chain, name = :nn
+    )
 end
 
 @testset "NeuralNetworkBlock with a SimpleChains model" begin
@@ -171,4 +186,127 @@ end
 
     # SimpleChains reports a wrong input size as an `ArgumentError`.
     @test_throws ArgumentError NeuralNetworkBlock(3, 2; chain, name = :nn)
+    @test_throws DimensionMismatch NeuralNetworkBlock(2, 1; chain, name = :nn)
+    @test_throws DimensionMismatch NeuralNetworkBlock(2, 3; chain, name = :nn)
+end
+
+function solve_with_network(nn, input = (0.25, 0.5))
+    t = ModelingToolkit.t_nounits
+    D = ModelingToolkit.D_nounits
+    @variables integrated_output(t)
+    eqs = [
+        D(integrated_output) ~ sum(nn.outputs[i] for i in eachindex(nn.outputs)),
+        (nn.inputs[i] ~ value for (i, value) in enumerate(input))...,
+    ]
+    @mtkcompile sys = System(eqs, t; systems = [nn])
+    prob = ODEProblem{true, SciMLBase.FullSpecialize}(
+        sys, [integrated_output => 0.0], (0.0, 1.0)
+    )
+    return solve(prob, Vern9())
+end
+
+@testset "NeuralNetworkBlock compiled output shape" begin
+    # The pointer forces concrete sizing. Both channels contribute to the integral.
+    chain = Lux.Chain(Lux.WrappedFunction(x -> (pointer(x); x)), Lux.Dense(2 => 2))
+    init_params = (
+        layer_1 = (;),
+        layer_2 = (weight = [2.0 -1.0; -3.0 4.0], bias = [0.5, 2.0]),
+    )
+    network = NeuralNetworkBlock(2, 2; chain, init_params, name = :nn)
+    sol = solve_with_network(network)
+    @test SciMLBase.successful_retcode(sol)
+    @test only(sol.u[end]) ≈ 3.75
+    wrong_input_network = NeuralNetworkBlock(3, 2; chain, init_params, name = :nn)
+    @test_throws DimensionMismatch solve_with_network(wrong_input_network, (0.25, 0.5, 0.75))
+
+    positive_input_chain = Lux.Chain(
+        Lux.WrappedFunction(
+            x -> (pointer(x); first(x) > 0 ? x : throw(ArgumentError("Expected a positive first input")))
+        ),
+        Lux.Dense(2 => 2),
+        Lux.WrappedFunction(identity)
+    )
+    positive_input_params = merge(init_params, (layer_3 = (;),))
+    positive_input_network = NeuralNetworkBlock(
+        2, 2; chain = positive_input_chain, init_params = positive_input_params, name = :nn
+    )
+    @test only(solve_with_network(positive_input_network).u[end]) ≈ 3.75
+
+    checked_input_chain = Lux.Chain(
+        Lux.WrappedFunction(
+            x -> begin
+                pointer(x)
+                @assert first(x) > 0
+                return x
+            end
+        ),
+        Lux.Dense(2 => 2)
+    )
+    checked_input_network = NeuralNetworkBlock(
+        2, 2; chain = checked_input_chain, init_params, name = :nn
+    )
+    @test only(solve_with_network(checked_input_network).u[end]) ≈ 3.75
+    @test_throws AssertionError solve_with_network(checked_input_network, (0.0, 0.5))
+
+    resized_input_chain = Lux.Chain(
+        Lux.WrappedFunction(x -> (pointer(x); iszero(first(x)) ? reshape(x, 3) : x)),
+        Lux.Dense(2 => 2)
+    )
+    resized_input_network = NeuralNetworkBlock(
+        2, 2; chain = resized_input_chain, init_params, name = :nn
+    )
+    @test only(solve_with_network(resized_input_network).u[end]) ≈ 3.75
+    @test_throws DimensionMismatch solve_with_network(resized_input_network, (0.0, 0.5))
+
+    # A final Dense layer fixes the width even when a prior layer can change the rank.
+    batched_probe_chain = Lux.Chain(
+        Lux.WrappedFunction(x -> (pointer(x); iszero(first(x)) ? reshape(x, :, 1) : x)),
+        Lux.Dense(2 => 2)
+    )
+    batched_probe_network = NeuralNetworkBlock(
+        2, 2; chain = batched_probe_chain, init_params, name = :nn
+    )
+    @test only(solve_with_network(batched_probe_network).u[end]) ≈ 3.75
+    @test_throws DimensionMismatch solve_with_network(batched_probe_network, (0.0, 0.5))
+
+    function dynamic_chain(zero_output_length)
+        return Lux.Chain(
+            Lux.WrappedFunction(x -> (pointer(x); x)),
+            Lux.Dense(2 => 2; use_bias = false),
+            Lux.WrappedFunction(
+                x -> iszero(first(x)) ? zeros(eltype(x), zero_output_length) : x
+            )
+        )
+    end
+    dynamic_params = (
+        layer_1 = (;),
+        layer_2 = (weight = [1.0 0.0; 0.0 1.0],),
+        layer_3 = (;),
+    )
+
+    # Probe outputs can have a different shape from outputs on the system's inputs.
+    dynamic_network = NeuralNetworkBlock(
+        2, 2; chain = dynamic_chain(1), init_params = dynamic_params, name = :nn
+    )
+    dynamic_sol = solve_with_network(dynamic_network)
+    @test SciMLBase.successful_retcode(dynamic_sol)
+    @test only(dynamic_sol.u[end]) ≈ 0.75
+    @test_throws DimensionMismatch solve_with_network(dynamic_network, (0.0, 0.5))
+
+    for n_output in (1, 3)
+        @test_throws DimensionMismatch NeuralNetworkBlock(
+            2, n_output; chain, init_params, name = :nn
+        )
+
+        restricted_network = NeuralNetworkBlock(
+            2, n_output; chain = positive_input_chain, init_params = positive_input_params, name = :nn
+        )
+        @test_throws DimensionMismatch solve_with_network(restricted_network)
+
+        # The sizing probe sees the declared shape, but the generated RHS sees two channels.
+        dynamic_network = NeuralNetworkBlock(
+            2, n_output; chain = dynamic_chain(n_output), init_params = dynamic_params, name = :nn
+        )
+        @test_throws DimensionMismatch solve_with_network(dynamic_network)
+    end
 end
