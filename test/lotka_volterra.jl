@@ -14,6 +14,7 @@ using StableRNGs
 using DifferentiationInterface
 using SciMLSensitivity
 using Zygote: Zygote
+using Enzyme: Enzyme
 using Statistics
 using Lux
 
@@ -93,10 +94,10 @@ x0 = default_values(sys)[sys.nn.p]
 get_vars = getu(sys, unknowns(sys))
 set_x = setsym_oop(sys, sys.nn.p)
 
-function loss(x, (prob, get_vars, data, ts, set_x))
+function loss(x, (prob, get_vars, data, ts, set_x); solve_kwargs...)
     new_u0, new_p = set_x(prob, x)
     new_prob = remake(prob, p = new_p, u0 = new_u0)
-    new_sol = solve(new_prob, Vern9(), abstol = 1.0e-8, reltol = 1.0e-8, saveat = ts)
+    new_sol = solve(new_prob, Vern9(); abstol = 1.0e-8, reltol = 1.0e-8, saveat = ts, solve_kwargs...)
 
     return if SciMLBase.successful_retcode(new_sol)
         mean(abs2.(reduce(hcat, get_vars(new_sol)) .- data))
@@ -114,13 +115,20 @@ ps = (prob, get_vars, data, ts, set_x);
 
 ∇l1 = DifferentiationInterface.gradient(Base.Fix2(of, ps), AutoForwardDiff(), x0)
 ∇l2 = DifferentiationInterface.gradient(Base.Fix2(of, ps), AutoFiniteDiff(), x0)
-∇l3 = DifferentiationInterface.gradient(Base.Fix2(of, ps), AutoZygote(), x0)
+enzyme_sensealg = GaussAdjoint(autojacvec = EnzymeVJP())
+∇l3 = DifferentiationInterface.gradient(
+    x -> loss(x, ps; sensealg = enzyme_sensealg), AutoZygote(), x0
+)
 
 @test all(.!isnan.(∇l1))
 @test !iszero(∇l1)
 
 @test ∇l1 ≈ ∇l2 rtol = 1.0e-4 broken -= true
-@test ∇l1 ≈ ∇l3 broken = true
+@test ∇l1 ≈ ∇l3 rtol = 1.0e-6
+
+# `ScaledInit` is inactive for Enzyme, so the default chain needs no shadow.
+nn_wrapper = ModelingToolkit.getdefault(sys.nn.lux_apply)
+@test Enzyme.make_zero(nn_wrapper) === nn_wrapper
 
 op = OptimizationProblem(of, x0, ps)
 
