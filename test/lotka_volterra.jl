@@ -123,7 +123,8 @@ enzyme_sensealg = GaussAdjoint(autojacvec = EnzymeVJP())
 @test all(.!isnan.(∇l1))
 @test !iszero(∇l1)
 
-@test ∇l1 ≈ ∇l2 rtol = 1.0e-4 broken -= true
+# Finite differences agree to a relative error of about 1.4e-4.
+@test ∇l1 ≈ ∇l2 rtol = 1.0e-3
 @test ∇l1 ≈ ∇l3 rtol = 1.0e-6
 
 # `ScaledInit` is inactive for Enzyme, so the default chain needs no shadow.
