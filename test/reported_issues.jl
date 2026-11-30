@@ -149,6 +149,11 @@ end
     @test length(wrapper([0.1, 0.2], Vector(ModelingToolkit.getdefault(nn.p)))) == 2
     @test_throws AssertionError NeuralNetworkBlock(; n_input = 2, n_output = 1, chain, name = :nn)
     @test_throws AssertionError NeuralNetworkBlock(; n_input = 2, n_output = 3, chain, name = :nn)
+    # The output must be a vector, not only have `n_output` elements.
+    row_chain = Lux.Chain(chain, Lux.WrappedFunction(x -> reshape(x, 1, :)))
+    @test_throws ArgumentError NeuralNetworkBlock(;
+        n_input = 2, n_output = 2, chain = row_chain, name = :nn
+    )
 
     # The check still applies when the size can be computed.
     @test_throws AssertionError NeuralNetworkBlock(;

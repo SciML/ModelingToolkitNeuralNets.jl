@@ -46,8 +46,9 @@ Create a ModelingToolkit component system that evaluates a Lux neural network.
 `n_output` is checked against the network with `Lux.outputsize`. For models where that
 fails, such as models converted with `ToSimpleChainsAdaptor`, the network is evaluated
 once on `zeros(eltype, n_input)` with `init_params` instead. `n_input` cannot be checked
-in general: a mismatch is only caught if the network itself rejects inputs of length
-`n_input`, as `Lux.Dense` does.
+in general: a mismatch is only caught if one of these steps fails for inputs of length
+`n_input`. For example, it is caught for a `Lux.Chain` of `Lux.Dense` layers, but not for
+a bare `Lux.Dense`, whose `outputsize` does not depend on the input.
 
 # Returns
 
@@ -87,11 +88,14 @@ function NeuralNetworkBlock(;
     # Lux computes `outputsize` by propagating nil arrays through the model, which fails
     # for layers that need real memory, such as `SimpleChainsLayer`. Evaluate the network
     # once instead. A real model error, such as a wrong `n_input`, is thrown again there.
-    expected_outsz = try
-        only(outputsize(chain, inputs, rng))
-    catch
-        length(wrapper(zeros(eltype, n_input), Vector(ca)))
-    end
+    # `only` rejects multidimensional outputs on both paths.
+    expected_outsz = only(
+        try
+            outputsize(chain, inputs, rng)
+        catch
+            size(wrapper(zeros(eltype, n_input), Vector(ca)))
+        end
+    )
     msg = "The outputsize of the given Lux network ($expected_outsz) does not match `n_output = $n_output`"
     @assert n_output == expected_outsz msg
 
