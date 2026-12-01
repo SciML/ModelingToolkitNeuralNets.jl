@@ -160,9 +160,9 @@ end
         n_input = 2, n_output = 3, chain = multi_layer_feed_forward(2, 2), name = :nn
     )
     # A wrong `n_input` must still fail at construction, not only later in `solve`.
-    # The error comes from evaluating the network, so its type depends on the matmul
-    # backend: LoopVectorization (loaded with SimpleChains) throws an `ErrorException`.
-    @test_throws Exception NeuralNetworkBlock(;
+    # `outputsize` reports it; evaluating the network would not on Julia 1.10, where
+    # LoopVectorization (loaded with SimpleChains) skips the matmul size check.
+    @test_throws DimensionMismatch NeuralNetworkBlock(;
         n_input = 3, n_output = 2, chain = multi_layer_feed_forward(2, 2), name = :nn
     )
 end

@@ -87,12 +87,14 @@ function NeuralNetworkBlock(;
 
     # Lux computes `outputsize` by propagating nil arrays through the model, which fails
     # for layers that need real memory, such as `SimpleChainsLayer`. Evaluate the network
-    # once instead. A real model error, such as a wrong `n_input`, is thrown again there.
-    # `only` rejects multidimensional outputs on both paths.
+    # once instead. A `DimensionMismatch` means a wrong `n_input`, so it is rethrown: the
+    # evaluation does not always catch it, e.g. LuxLib's LoopVectorization matmul skips
+    # the size check on Julia 1.10. `only` rejects multidimensional outputs on both paths.
     expected_outsz = only(
         try
             outputsize(chain, inputs, rng)
-        catch
+        catch e
+            e isa DimensionMismatch && rethrow()
             size(wrapper(zeros(eltype, n_input), Vector(ca)))
         end
     )
