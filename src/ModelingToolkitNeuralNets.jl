@@ -3,10 +3,11 @@ module ModelingToolkitNeuralNets
 using ModelingToolkitBase: @parameters, @variables, System, t_nounits, getdefault,
     getmetadata
 using IntervalSets: var".."
-using Symbolics: Symbolics, wrap
+using Symbolics: Symbolics
 using SymbolicUtils: unwrap
 using LuxCore: initialparameters, stateless_apply, outputsize
 using Lux: Lux
+using EnzymeCore: EnzymeRules
 using Random: Xoshiro
 using ComponentArrays: ComponentArray, getaxes, getdata
 using PrecompileTools: @compile_workload, @setup_workload
@@ -28,17 +29,13 @@ include("nn_par_accessors.jl")
         init_params = initialparameters(rng, chain),
         eltype = Float64,
         name)
-    NeuralNetworkBlock(n_input, n_output = 1; kwargs...)
 
 Create a ModelingToolkit component system that evaluates a Lux neural network.
 
-# Arguments
+# Keyword Arguments
 
   - `n_input`: Number of scalar inputs accepted by the network.
   - `n_output`: Number of scalar outputs produced by the network.
-
-# Keyword Arguments
-
   - `chain`: Lux model to call from the generated symbolic equations.
   - `rng`: Random number generator used to initialize parameters and query the Lux output size.
   - `init_params`: Initial Lux parameter container. It is flattened into the tunable
@@ -46,11 +43,18 @@ Create a ModelingToolkit component system that evaluates a Lux neural network.
   - `eltype`: Element type used for the stored `ComponentArray` parameter values.
   - `name`: Required ModelingToolkit component name.
 
+`n_output` is checked against the network with `Lux.outputsize`. For models where that
+fails, such as models converted with `ToSimpleChainsAdaptor`, the network is evaluated
+once on `zeros(eltype, n_input)` with `init_params` instead. `n_input` cannot be checked
+in general: a mismatch is only caught if one of these steps fails for inputs of length
+`n_input`. For example, it is caught for a `Lux.Chain` of `Lux.Dense` layers, but not for
+a bare `Lux.Dense`, whose `outputsize` does not depend on the input.
+
 # Returns
 
 A `System` with input variables `inputs`, output variables `outputs`, tunable
-network parameters `p`, and non-tunable parameters storing the Lux model and
-parameter-container type.
+network parameters `p`, and the non-tunable callable parameter `lux_apply`, which
+stores the Lux model (see [`get_network`](@ref)).
 
 # Examples
 
@@ -58,7 +62,7 @@ parameter-container type.
 using Lux, ModelingToolkitBase, ModelingToolkitNeuralNets, Random
 
 chain = multi_layer_feed_forward(2, 1; width = 8, depth = 2)
-@named nn = NeuralNetworkBlock(2, 1; chain, rng = Xoshiro(0))
+@named nn = NeuralNetworkBlock(; n_input = 2, n_output = 1, chain, rng = Xoshiro(0))
 
 length(nn.inputs) == 2
 length(nn.outputs) == 1
@@ -73,42 +77,36 @@ function NeuralNetworkBlock(;
         name
     )
     ca = ComponentArray{eltype}(init_params)
-    ca_tag = CATypeTag{typeof(ca)}()
+    wrapper = StatelessApplyWrapper{typeof(chain), typeof(ca)}(chain)
 
     @parameters p[1:length(ca)] = Vector(ca) [tunable = true, neuralnetworkps = true]
-    @parameters T::typeof(ca_tag) = ca_tag [tunable = false]
-    @parameters lux_model::typeof(chain) = chain [tunable = false]
-    @parameters (lux_apply::typeof(stateless_apply))(..)[1:n_output] = stateless_apply [tunable = false, neuralnetwork = true]
+    @parameters (lux_apply::typeof(wrapper))(..)[1:n_output] = wrapper [tunable = false, neuralnetwork = true]
 
     @variables inputs(t_nounits)[1:n_input] [input = true]
     @variables outputs(t_nounits)[1:n_output] [output = true]
 
-    expected_outsz = only(outputsize(chain, inputs, rng))
+    # Lux computes `outputsize` by propagating nil arrays through the model, which fails
+    # for layers that need real memory, such as `SimpleChainsLayer`. Evaluate the network
+    # once instead. A `DimensionMismatch` means a wrong `n_input`, so it is rethrown: the
+    # evaluation does not always catch it, e.g. LuxLib's LoopVectorization matmul skips
+    # the size check on Julia 1.10. `only` rejects multidimensional outputs on both paths.
+    expected_outsz = only(
+        try
+            outputsize(chain, inputs, rng)
+        catch e
+            e isa DimensionMismatch && rethrow()
+            size(wrapper(zeros(eltype, n_input), Vector(ca)))
+        end
+    )
     msg = "The outputsize of the given Lux network ($expected_outsz) does not match `n_output = $n_output`"
     @assert n_output == expected_outsz msg
 
-    eqs = [outputs ~ lux_apply(lux_model, inputs, lazyconvert(T, p))]
+    eqs = [outputs ~ lux_apply(inputs, p)]
 
     ude_comp = System(
-        eqs, t_nounits, [inputs, outputs], [lux_apply, lux_model, p, T]; name
+        eqs, t_nounits, [inputs, outputs], [lux_apply, p]; name
     )
     return ude_comp
-end
-
-# added to avoid a breaking change from moving n_input & n_output in kwargs
-# https://github.com/SciML/ModelingToolkitNeuralNets.jl/issues/32
-function NeuralNetworkBlock(n_input, n_output = 1; kwargs...)
-    return NeuralNetworkBlock(; n_input, n_output, kwargs...)
-end
-
-struct CATypeTag{CAT} end
-
-_ca_type(::CATypeTag{CAT}) where {CAT} = CAT
-@inline Base.convert(::CATypeTag{CAT}, x) where {CAT} = convert(CAT, x)
-
-function lazyconvert(T, x::Symbolics.Arr)
-    CAT = _ca_type(getdefault(T))
-    return wrap(Symbolics.term(convert, T, unwrap(x); type = CAT, shape = axes(x)))
 end
 
 """
@@ -214,11 +212,13 @@ Return the Lux model stored by a symbolic neural-network callable.
 # Arguments
 
   - `wrapper`: A callable wrapper obtained from the default value of a neural-network
-    parameter created by [`SymbolicNeuralNetwork`](@ref).
+    parameter created by [`SymbolicNeuralNetwork`](@ref), or of the `lux_apply`
+    parameter of a [`NeuralNetworkBlock`](@ref).
 
 # Returns
 
-The Lux model passed as the `chain` keyword when constructing the symbolic neural network.
+The Lux model passed as the `chain` keyword when constructing the symbolic neural network
+or the block.
 
 # Examples
 

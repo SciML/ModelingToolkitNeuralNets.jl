@@ -20,7 +20,7 @@ function lotka_ude(chain, rng)
     @parameters α = 1.3 [tunable = false] δ = 1.8 [tunable = false]
     Dt = ModelingToolkit.D_nounits
 
-    @named nn = NeuralNetworkBlock(2, 2; chain, rng)
+    @named nn = NeuralNetworkBlock(; n_input = 2, n_output = 2, chain, rng)
 
     eqs = [
         Dt(x) ~ α * x + nn.outputs[1],

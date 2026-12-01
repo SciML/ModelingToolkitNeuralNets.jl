@@ -4,6 +4,6 @@
 
     @compile_workload begin
         SymbolicNeuralNetwork(; chain, n_input = 2, n_output = 1, rng)
-        NeuralNetworkBlock(2, 1; chain, rng, name = :nn)
+        NeuralNetworkBlock(; n_input = 2, n_output = 1, chain, rng, name = :nn)
     end
 end

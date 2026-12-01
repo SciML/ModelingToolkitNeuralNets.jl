@@ -88,7 +88,7 @@ function friction_ude(Fu)
         Lux.Dense(10 => 10, Lux.mish, use_bias = false),
         Lux.Dense(10 => 1, use_bias = false)
     )
-    @named nn = NeuralNetworkBlock(1, 1; chain = chain, rng = StableRNG(1111))
+    @named nn = NeuralNetworkBlock(; n_input = 1, n_output = 1, chain = chain, rng = StableRNG(1111))
 
     eqs = [Dt(y) ~ Fu - nn.outputs[1]
            y ~ nn.inputs[1]]
