@@ -2,7 +2,7 @@
 
 julia_version = "1.13.4"
 manifest_format = "2.1"
-project_hash = "1df0a1d44127066e68a148f585d113b0d724cfd8"
+project_hash = "5dfc5854d4e7c263236abf47e6b1e91c9f49d436"
 
 [[deps.ADTypes]]
 deps = ["PrecompileTools"]
@@ -2066,7 +2066,7 @@ version = "1.83.0"
 
 [[deps.ModelingToolkitNeuralNets]]
 deps = ["ComponentArrays", "EnzymeCore", "IntervalSets", "Lux", "LuxCore", "ModelingToolkitBase", "PrecompileTools", "Random", "SciMLPublic", "SymbolicUtils", "Symbolics"]
-path = "/home/runner/work/ModelingToolkitNeuralNets.jl/ModelingToolkitNeuralNets.jl"
+path = "/home/runner/_work/ModelingToolkitNeuralNets.jl/ModelingToolkitNeuralNets.jl"
 uuid = "f162e290-f571-43a6-83d9-22ecc16da15f"
 version = "3.0.0"
 
