@@ -70,7 +70,7 @@ let
     )
     @variables x(t) = 3.1 y(t) = 1.5
     @parameters α = 1.3 [tunable = false] δ = 1.8 [tunable = false]
-    @named nn = NeuralNetworkBlock(2, 2; chain)
+    @named nn = NeuralNetworkBlock(; n_input = 2, n_output = 2, chain)
     eqs = [
         D(x) ~ α * x + nn.outputs[1],
         D(y) ~ -δ * y + nn.outputs[2],
@@ -81,22 +81,20 @@ let
 
     # Check that content have the correct metadata tags.
     @test ModelingToolkitNeuralNets.isneuralnetwork(sys_nnblock.nn.lux_apply)
-    @test !ModelingToolkitNeuralNets.isneuralnetwork(sys_nnblock.nn.lux_model)
     @test !ModelingToolkitNeuralNets.isneuralnetwork(sys_nnblock.nn.p)
-    @test !ModelingToolkitNeuralNets.isneuralnetwork(sys_nnblock.nn.T)
     @test !ModelingToolkitNeuralNets.isneuralnetwork(sys_nnblock.α)
     @test !ModelingToolkitNeuralNets.isneuralnetwork(sys_nnblock.δ)
     @test !ModelingToolkitNeuralNets.isneuralnetwork(sys_nnblock.x)
     @test !ModelingToolkitNeuralNets.isneuralnetwork(sys_nnblock.y)
 
     @test !ModelingToolkitNeuralNets.isneuralnetworkps(sys_nnblock.nn.lux_apply)
-    @test !ModelingToolkitNeuralNets.isneuralnetworkps(sys_nnblock.nn.lux_model)
     @test ModelingToolkitNeuralNets.isneuralnetworkps(sys_nnblock.nn.p)
-    @test !ModelingToolkitNeuralNets.isneuralnetworkps(sys_nnblock.nn.T)
     @test !ModelingToolkitNeuralNets.isneuralnetworkps(sys_nnblock.α)
     @test !ModelingToolkitNeuralNets.isneuralnetworkps(sys_nnblock.δ)
     @test !ModelingToolkitNeuralNets.isneuralnetworkps(sys_nnblock.x)
     @test !ModelingToolkitNeuralNets.isneuralnetworkps(sys_nnblock.y)
+
+    @test ModelingToolkitNeuralNets.get_nn_chain(sys_nnblock.nn.lux_apply) == chain
 end
 
 # Checks the `get_nn_chain` accessor function.
