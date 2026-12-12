@@ -133,35 +133,16 @@ nn_wrapper = ModelingToolkit.getdefault(sys.nn.lux_apply)
 
 op = OptimizationProblem(of, x0, ps)
 
-# using Plots
+# Optim calls the callback on the initial state too. Take at least one L-BFGS
+# step, then stop once the fit meets the accuracy required below. Continuing
+# to 5000 iterations can cost tens of thousands of extra line search evaluations.
+fit_reached(state, objective) = state.iter > 1 && objective < 5.0e-4
 
-# oh = []
-
-# plot_cb = (opt_state, loss) -> begin
-#     opt_state.iter % 50 ≠ 0 && return false
-#     @info "step $(opt_state.iter), loss: $loss"
-#     push!(oh, opt_state)
-#     # new_p = SciMLStructures.replace(Tunable(), prob.p, opt_state.u)
-#     # new_prob = remake(prob, p = new_p)
-#     # sol = solve(new_prob, Vern9(), abstol = 1e-8, reltol = 1e-8)
-#     # display(plot(sol))
-#     false
-# end
-
-res = solve(op, Adam(1.0e-3), maxiters = 10_000) #, callback = plot_cb)
+res = solve(op, Adam(1.0e-3), maxiters = 10_000)
 op2 = remake(op, u0 = res.u)
-res2 = solve(op2, LBFGS(), maxiters = 5000) #, callback = plot_cb, verbose=true)
-
+res2 = solve(op2, LBFGS(), maxiters = 5000, callback = fit_reached)
 
 display(res2.stats)
-display(res.original)
-# The LBFGS stage terminates at MaxIters (not a gradient tolerance), so the
-# final objective depends on the exact optimizer trajectory, which varies with
-# BLAS/platform floating-point reassociation. Across CI it has been observed in
-# [~3.6e-5, ~2.8e-4] for a converged fit, with the 1.5e-4 bound landing inside
-# that jitter band and flipping pass/fail between linux/macos/windows run to
-# run. 5e-4 sits safely above the jitter band while staying ~4000x below the
-# untrained loss (O(1)), so it still verifies the UDE actually trained.
 @test res2.objective < 5.0e-4
 
 u0, p = set_x(prob, res.u)
@@ -213,6 +194,8 @@ op_2 = OptimizationProblem(of, x0, ps2)
 
 res_2 = solve(op_2, Adam(1.0e-3), maxiters = 10_000)
 op3 = remake(op_2, u0 = res_2.u)
-res3 = solve(op3, LBFGS(), maxiters = 5000)
+res3 = solve(op3, LBFGS(), maxiters = 5000, callback = fit_reached)
 
+display(res3.stats)
+@test res3.objective < 5.0e-4
 @test res2.u ≈ res3.u
