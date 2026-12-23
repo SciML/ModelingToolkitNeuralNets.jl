@@ -71,7 +71,7 @@ sol1 = solve(prob1, Tsit5(), reltol = 1e-6)
 prob2 = ODEProblem(sys2, Pair[], (0, 100.0))
 sol2 = solve(prob2, Tsit5(), reltol = 1e-6)
 plot(sol1, idxs = sys1.pot.T, label = &quot;pot.T in original system&quot;)
-plot!(sol2, idxs = sys1.pot.T, label = &quot;pot.T in simplified system&quot;)</code></pre><img src="3e839067.svg" alt="Example block output"/><p>If we take a closer look at the 2 models, the original system has 2 unknowns,</p><pre><code class="language-julia hljs">unknowns(sys1)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">2-element Vector{SymbolicUtils.BasicSymbolicImpl.var&quot;typeof(BasicSymbolicImpl)&quot;{SymbolicUtils.SymReal}}:
+plot!(sol2, idxs = sys1.pot.T, label = &quot;pot.T in simplified system&quot;)</code></pre><img src="f97b2fea.svg" alt="Example block output"/><p>If we take a closer look at the 2 models, the original system has 2 unknowns,</p><pre><code class="language-julia hljs">unknowns(sys1)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">2-element Vector{SymbolicUtils.BasicSymbolicImpl.var&quot;typeof(BasicSymbolicImpl)&quot;{SymbolicUtils.SymReal}}:
  Tsensor₊T₊u(t)
  plate₊T(t)</code></pre><p>while the simplified system only has 1 unknown</p><pre><code class="language-julia hljs">unknowns(sys2)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">1-element Vector{SymbolicUtils.BasicSymbolicImpl.var&quot;typeof(BasicSymbolicImpl)&quot;{SymbolicUtils.SymReal}}:
  Tsensor₊T₊u(t)</code></pre><p>With the component UDE approach, we want to add a new component in the model that would be connected between the source and the pot such that we can use it to discover the missing physics. To this end, we will build a <code>ThermalNN</code> component that adds a new state in the system (<code>x</code>) that is prescribed by the output of the neural network, but it also incorporates physics knoweledge about the system by formulating the component as something that outputs a heat flow rate based on some scaled input temperatures.</p><p>The system in this example is quite simple, so we will use a very small neural network with 1 hidden layer of size 4. For more complex dynamics, a larger network would be required. The inputs to out neural network will use scaled temperature values, such that we don&#39;t input numbers that would be too large for the chosen activation function. The chosen activation function will always output positive numbers for positive inputs, so this also makes physical sense for out component.</p><pre><code class="language-julia hljs">function ThermalNN(; name)
@@ -224,11 +224,11 @@ plot!(plt,
         (sys1.conduction.port_a.T-273.15)/10, sys1.conduction.port_a.T,
         sys1.conduction.port_a.Q_flow, sys1.conduction.port_b.T,
         sys1.pot.T, sys1.pot.port.Q_flow],
-    ls = :dash)</code></pre><img src="3f98a54a.svg" alt="Example block output"/><p>As we can see from the final plot, the neural network fits very well and not only the training data fits, but also the rest of the predictions of the system match the original system. Let us also compare against the predictions of the incomplete system:</p><pre><code class="language-julia hljs">plot(sol1, label = [&quot;original sys: pot T&quot; &quot;original sys: plate T&quot;], lw = 3)
+    ls = :dash)</code></pre><img src="24f78dc1.svg" alt="Example block output"/><p>As we can see from the final plot, the neural network fits very well and not only the training data fits, but also the rest of the predictions of the system match the original system. Let us also compare against the predictions of the incomplete system:</p><pre><code class="language-julia hljs">plot(sol1, label = [&quot;original sys: pot T&quot; &quot;original sys: plate T&quot;], lw = 3)
 plot!(sol3; idxs = [sys3.pot.T], label = &quot;untrained UDE&quot;, lw = 2.5)
 plot!(sol2; idxs = [sys2.pot.T], label = &quot;incomplete sys: pot T&quot;, lw = 2.5)
 plot!(new_sol1; idxs = [sys3.pot.T, sys3.thermal_nn.x],
-    label = &quot;trained UDE&quot;, ls = :dash, lw = 2.5)</code></pre><img src="bd62f21e.svg" alt="Example block output"/><p>Now that our neural network is trained, we can go a step further and use <a href="https://github.com/MilesCranmer/SymbolicRegression.jl"><code>SymbolicRegression.jl</code></a> to find a symbolic expression for the function represented by the neural network.</p><pre><code class="language-julia hljs">using SymbolicRegression
+    label = &quot;trained UDE&quot;, ls = :dash, lw = 2.5)</code></pre><img src="59871ab9.svg" alt="Example block output"/><p>Now that our neural network is trained, we can go a step further and use <a href="https://github.com/MilesCranmer/SymbolicRegression.jl"><code>SymbolicRegression.jl</code></a> to find a symbolic expression for the function represented by the neural network.</p><pre><code class="language-julia hljs">using SymbolicRegression
 
 nn = new_sol1.ps[sys3.thermal_nn.nn.lux_apply]
 nn_p = new_sol1.ps[sys3.thermal_nn.nn.p]
@@ -238,63 +238,63 @@ sr_output = nn(sr_input, nn_p)
 
 equation_search(sr_input, sr_output)</code></pre><pre class="documenter-example-output"><code class="nohighlight hljs ansi">HallOfFame{...}:
     .exists[1] = true
-    .members[1] = PopMember(tree = (0.3914560353010049), loss = 0.07556345140878205, cost = 0.33025799484906854)
+    .members[1] = PopMember(tree = (0.3919782231396121), loss = 0.07485401397133919, cost = 0.32758733297653564)
     .exists[2] = false
     .members[2] = undef
     .exists[3] = true
-    .members[3] = PopMember(tree = (0.14299092280766063 + 0.2504319890511113), loss = 0.07556732001532239, cost = 0.33027490299996753)
+    .members[3] = PopMember(tree = (0.36719708108927956 * 1.0668026974766103), loss = 0.0748540771665252, cost = 0.3275876095407617)
     .exists[4] = false
     .members[4] = undef
     .exists[5] = true
-    .members[5] = PopMember(tree = ((x1 - x2) * 10.000195037094626), loss = 4.947537510862444e-6, cost = 2.162373194070489e-5)
+    .members[5] = PopMember(tree = ((x2 - x1) * -10.000044899598182), loss = 2.1203477123734845e-6, cost = 9.279382831030049e-6)
     .exists[6] = false
     .members[6] = undef
     .exists[7] = true
-    .members[7] = PopMember(tree = (((x1 - x2) * 9.986015453573607) - -0.0008293271645325171), loss = 4.719755271410729e-6, cost = 2.0628185757185658e-5)
+    .members[7] = PopMember(tree = (((x2 - 4.8641101294220425e-5) - x1) * -9.991711036194161), loss = 2.0428426929392126e-6, cost = 8.940193771396065e-6)
     .exists[8] = false
     .members[8] = undef
     .exists[9] = true
-    .members[9] = PopMember(tree = ((0.0016864593840750786 - (x2 * 9.98781220670714)) + (x1 * 9.986507281479845)), loss = 4.4922429266582115e-6, cost = 1.9633819176775014e-5)
+    .members[9] = PopMember(tree = (0.0008036954744325819 - (((x2 / 0.9999223566043453) - x1) * 9.997514134885972)), loss = 1.9890053632828705e-6, cost = 8.704582796098834e-6)
     .exists[10] = false
     .members[10] = undef
     .exists[11] = true
-    .members[11] = PopMember(tree = (((x1 - -0.00016385548987910126) - x2) * ((x1 - x2) - -9.907066297913588)), loss = 4.0570088126624955e-6, cost = 1.773158280325978e-5)
+    .members[11] = PopMember(tree = ((1.591798798901844e-5 / (x2 + 0.001934902692053686)) - ((x2 - x1) * 9.999563041790537)), loss = 8.605875004174198e-7, cost = 3.7662317502790036e-6)
     .exists[12] = false
     .members[12] = undef
     .exists[13] = true
-    .members[13] = PopMember(tree = ((x1 * 9.99635614762047) + ((2.8022076769193975e-5 / (x2 + 0.0019141148659525653)) - (x2 * 9.996217885946221))), loss = 1.2701616852553618e-6, cost = 5.551374950268576e-6)
+    .members[13] = PopMember(tree = ((7.949330647041013e-7 / ((x1 * x1) + 9.878501990139693e-5)) - ((x2 - x1) * 9.999605987452824)), loss = 7.754649046847423e-7, cost = 3.3937055137730423e-6)
     .exists[14] = false
     .members[14] = undef
     .exists[15] = true
-    .members[15] = PopMember(tree = (((((-0.01581500434829573 / (x2 + 0.0024585706921219095)) - 10.003128081058035) * x2) + 0.01464133287222924) + (x1 * 10.004238020597208)), loss = 1.1297424928361322e-6, cost = 4.9376581326522945e-6)
+    .members[15] = PopMember(tree = (((0.0007218242518078042 / (0.9138930498820921 - (x2 * (x2 * -80867.3876783445)))) - (x2 - x1)) * 9.999595992544826), loss = 7.565758123064559e-7, cost = 3.3110402421829373e-6)
     .exists[16] = false
     .members[16] = undef
     .exists[17] = true
-    .members[17] = PopMember(tree = ((x1 * 9.99829914939608) + ((0.00011240233100050862 / ((x2 * (x2 / 0.0015431458906546918)) + 0.008420955434161)) - (x2 * 9.998204907307818))), loss = 9.636866732837656e-7, cost = 4.21189374555854e-6)
+    .members[17] = PopMember(tree = ((0.015034985452277 / (2.0207356674165404 - (x2 * ((x2 * -2.5801353532156292e7) * x2)))) - ((x2 - x1) * 9.999663273008384)), loss = 7.476625787199573e-7, cost = 3.272032816075956e-6)
     .exists[18] = false
     .members[18] = undef
     .exists[19] = true
-    .members[19] = PopMember(tree = (((x1 * 9.995658791483311) + ((5.38302959416865e-5 / (((x2 * x2) + 2.015949036642212e-5) / 0.0050991753296790255)) - (x2 * 9.994785262518173))) + -0.0005902884827500309), loss = 9.514657835425679e-7, cost = 4.1584810643488725e-6)
+    .members[19] = PopMember(tree = ((-0.003522527362373945 / (((x2 * (x1 * -84.75105631196953)) / (0.027731135409062354 - x1)) - 0.4728665434011692)) - ((x2 - x1) * 10.001694866923232)), loss = 6.877440790808763e-7, cost = 3.009808515048658e-6)
     .exists[20] = false
     .members[20] = undef
     .exists[21] = true
-    .members[21] = PopMember(tree = ((((-0.02193985715135845 / (((x2 + (x2 + x2)) + 0.01608292116639233) - x1)) - 10.012595610161323) * (x2 + -0.0011493429488449501)) + (x1 * 10.011679436879644)), loss = 7.374972930235851e-7, cost = 3.2233093203082286e-6)
+    .members[21] = PopMember(tree = ((-0.0035695570194766084 / ((x1 * (((x2 / (0.029863325116631357 - x1)) * -84.75105614377703) - 18.280953798964035)) - 0.4384645249575509)) - (10.00223865436938 * (x2 - x1))), loss = 6.716166116879685e-7, cost = 2.9392290798171474e-6)
     .exists[22] = false
     .members[22] = undef
     .exists[23] = true
-    .members[23] = PopMember(tree = (((x1 * 10.01151695859407) + (((-0.021941249483229577 / ((((x2 + x2) + x2) - x1) + 0.01609376252869377)) - 10.012431734073813) * (x2 + -0.0011491184063527624))) * 1.000020605638815), loss = 7.374933915504211e-7, cost = 3.2232922685103014e-6)
+    .members[23] = PopMember(tree = ((-0.0035695570194766084 / (((x2 + x2) * (((x2 * -84.75105614377703) / (0.029863325116631357 - x1)) - 26.277595339454745)) - 0.4384645249575509)) - ((x2 - x1) * 10.00223865436938)), loss = 6.684324003382379e-7, cost = 2.9252938577983085e-6)
     .exists[24] = false
     .members[24] = undef
     .exists[25] = true
-    .members[25] = PopMember(tree = ((((-0.024790306446145216 / (((x2 + (x2 + (x1 * 0.17836721034031214))) + x2) + (0.012880424777346538 - x1))) + -10.010672603809509) * (x2 + -0.0011556693431376214)) + (x1 * 10.010173760544914)), loss = 7.260206105699338e-7, cost = 3.1731492751541522e-6)
+    .members[25] = PopMember(tree = ((-0.0035695570194766084 / (((x2 + x2) * ((((x2 * -84.75105614377703) - 0.029863325116631357) / (0.029863325116631357 - x1)) - 26.247732014338112)) - 0.4384645249575509)) - ((x2 - x1) * 10.00223865436938)), loss = 6.675512049905415e-7, cost = 2.921437438904143e-6)
     .exists[26] = false
     .members[26] = undef
     .exists[27] = true
-    .members[27] = PopMember(tree = (0.012941580063134549 + ((((0.013691104049725867 / ((x2 + ((((0.016754593961750594 - x1) + x2) + x2) / (x2 - -0.73144812196389))) * -0.5165572463337953)) - 10.007419417573574) * x2) + (x1 * 10.010969969423636))), loss = 6.957574824933708e-7, cost = 3.040881097747096e-6)
+    .members[27] = PopMember(tree = (((-0.0003019697955363118 / (((((x2 * -228.38696155314383) * x2) / ((0.0630647863733784 - x1) - x1)) + ((x2 - x1) * 26.247733688292882)) - 0.3806221813497192)) - (x2 - x1)) * 10.001632216681855), loss = 6.630258061836318e-7, cost = 2.901632711713717e-6)
     .exists[28] = false
     .members[28] = undef
     .exists[29] = true
-    .members[29] = PopMember(tree = (((x2 * ((0.022058452763335627 / ((x2 + (x2 + (((x2 + (0.01672510851714663 - x1)) + x2) / (x2 - -0.7314056729926842)))) * -0.516235655192983)) - 10.007324297685773)) + 0.013842535387458771) + (x1 * 10.009777264319913)), loss = 6.900705554159388e-7, cost = 3.0160257861059542e-6)
+    .members[29] = PopMember(tree = (((-0.00030307905225930636 / (((x2 - x1) * 26.247734729968528) + (((((x2 * x2) * -228.38696201616114) / ((0.06341135170509724 - x1) - x1)) - 0.3802633377571659) - x1))) - (x2 - x1)) * 10.001656472100098), loss = 6.625298003555963e-7, cost = 2.8994620168140527e-6)
     .exists[30] = false
     .members[30] = undef
-</code></pre><p>Looking at the results above, we see that we have a term linear in the difference between its inputs, <code>x₁ - x₂</code>, which were the scaled temperature values. This also makes sense physically, as the heat flow rate through the missing components in our system is proportional with the temperature difference between the ports. Having the symbolic expression for the UDE results thus helps us understand the missing physics better.</p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../">« Home</a><a class="docs-footer-nextpage" href="../friction/">Friction Model »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Wednesday 23 December 2026 03:51">Wednesday 23 December 2026</span>. Using Julia version 1.13.5.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
+</code></pre><p>Looking at the results above, we see that we have a term linear in the difference between its inputs, <code>x₁ - x₂</code>, which were the scaled temperature values. This also makes sense physically, as the heat flow rate through the missing components in our system is proportional with the temperature difference between the ports. Having the symbolic expression for the UDE results thus helps us understand the missing physics better.</p></article><nav class="docs-footer"><a class="docs-footer-prevpage" href="../">« Home</a><a class="docs-footer-nextpage" href="../friction/">Friction Model »</a><div class="flexbox-break"></div><p class="footer-message">Powered by <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> and the <a href="https://julialang.org/">Julia Programming Language</a>.</p></nav></div><div class="modal" id="documenter-settings"><div class="modal-background"></div><div class="modal-card"><header class="modal-card-head"><p class="modal-card-title">Settings</p><button class="delete"></button></header><section class="modal-card-body"><p><label class="label">Theme</label><div class="select"><select id="documenter-themepicker"><option value="auto">Automatic (OS)</option><option value="documenter-light">documenter-light</option><option value="documenter-dark">documenter-dark</option><option value="catppuccin-latte">catppuccin-latte</option><option value="catppuccin-frappe">catppuccin-frappe</option><option value="catppuccin-macchiato">catppuccin-macchiato</option><option value="catppuccin-mocha">catppuccin-mocha</option></select></div></p><hr/><p>This document was generated with <a href="https://github.com/JuliaDocs/Documenter.jl">Documenter.jl</a> version 1.20.0 on <span class="colophon-date" title="Wednesday 23 December 2026 17:07">Wednesday 23 December 2026</span>. Using Julia version 1.13.5.</p></section><footer class="modal-card-foot"></footer></div></div></div></body></html>
