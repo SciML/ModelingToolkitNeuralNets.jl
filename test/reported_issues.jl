@@ -1,6 +1,8 @@
 using Test, Lux, ModelingToolkitNeuralNets, StableRNGs, ModelingToolkit
 using ComponentArrays, JLArrays, SimpleChains
 using OrdinaryDiffEqVerner
+using Enzyme: Enzyme
+using ForwardDiff: ForwardDiff
 
 @testset "Scalar dispatch (issue #83)" begin
     # Create a simple UDE with scalar inputs
@@ -133,6 +135,30 @@ end
     @test θ_block == θ
     @test block_wrapper(x_dev, JLArray(θ_block)) isa JLArray{Float64, 1}
     @test Array(block_wrapper(x_dev, JLArray(θ_block))) ≈ y_ref
+end
+
+@testset "A reverse pass does not change a constant input" begin
+    NN, p = SymbolicNeuralNetwork(;
+        chain = multi_layer_feed_forward(2, 1; initial_scaling_factor = 1.0),
+        n_input = 2, n_output = 1, rng = StableRNG(1)
+    )
+    wrapper = ModelingToolkit.getdefault(NN)
+    θ = Vector(ModelingToolkit.getdefault(p))
+    # one point, and three points in one call
+    for shape in ((2,), (2, 3))
+        x = collect(0.1:0.1:(0.1 * prod(shape)))
+        x0 = copy(x)
+        loss = θ -> sum(wrapper(reshape(x, shape), θ))
+        for _ in 1:2
+            dθ = zero(θ)
+            Enzyme.autodiff(
+                Enzyme.set_runtime_activity(Enzyme.Reverse), Enzyme.Const(loss),
+                Enzyme.Active, Enzyme.Duplicated(θ, dθ)
+            )
+            @test x == x0
+            @test dθ ≈ ForwardDiff.gradient(θ -> sum(wrapper(reshape(x0, shape), θ)), θ)
+        end
+    end
 end
 
 @testset "NeuralNetworkBlock with layers that need real memory" begin

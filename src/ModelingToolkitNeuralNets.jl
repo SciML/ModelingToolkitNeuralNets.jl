@@ -192,7 +192,9 @@ function (wrapper::StatelessApplyWrapper{NN, CAT})(
     # Rebuild the parameter ComponentArray on `nn_p`'s own storage so device
     # arrays stay on device; convert(CAT, nn_p) is only storage-lax incidentally.
     ps = ComponentArray(getdata(nn_p), getaxes(CAT))
-    return stateless_apply(get_network(wrapper), input, ps)
+    # An input of constants is an array stored in the generated function, and a reverse
+    # pass of Enzyme through the network can write to it. So the network gets a copy.
+    return stateless_apply(get_network(wrapper), copy(input), ps)
 end
 
 function (wrapper::StatelessApplyWrapper)(input::Number, nn_p::AbstractVector)
