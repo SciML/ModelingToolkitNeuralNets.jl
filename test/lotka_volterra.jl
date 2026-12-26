@@ -48,8 +48,6 @@ function lotka_true()
     return System(eqs, ModelingToolkit.t_nounits, name = :lotka_true)
 end
 
-rbf(x) = exp.(-(x .^ 2))
-
 chain = multi_layer_feed_forward(2, 2, width = 5, initial_scaling_factor = 1)
 ude_sys = lotka_ude(chain)
 
