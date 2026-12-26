@@ -15,8 +15,6 @@ using ModelingToolkitStandardLibrary.Blocks
 using OrdinaryDiffEqVerner
 using Optimization
 using OptimizationOptimisers: Adam
-using SciMLStructures
-using SciMLStructures: Tunable
 using SymbolicIndexingInterface
 using Statistics
 using StableRNGs
