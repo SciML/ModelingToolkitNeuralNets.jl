@@ -2,7 +2,6 @@ module ModelingToolkitNeuralNets
 
 using ModelingToolkitBase: @parameters, @variables, System, t_nounits, getdefault,
     getmetadata
-using IntervalSets: var".."
 using Symbolics: Symbolics
 using SymbolicUtils: unwrap
 using LuxCore: initialparameters, stateless_apply, outputsize
