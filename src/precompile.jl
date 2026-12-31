@@ -3,7 +3,8 @@
     rng = Xoshiro(0)
 
     @compile_workload begin
-        SymbolicNeuralNetwork(; chain, n_input = 2, n_output = 1, rng)
+        nn, p = SymbolicNeuralNetwork(; chain, n_input = 2, n_output = 1, rng)
         NeuralNetworkBlock(; n_input = 2, n_output = 1, chain, rng, name = :nn)
+        getdefault(nn)(zeros(Float64, 2), getdefault(p))
     end
 end
