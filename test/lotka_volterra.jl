@@ -7,8 +7,6 @@ using SymbolicIndexingInterface
 using OptimizationBase
 using OptimizationOptimisers: Adam
 using OptimizationOptimJL: LBFGS
-using SciMLStructures
-using SciMLStructures: Tunable, canonicalize
 using ForwardDiff
 using StableRNGs
 using DifferentiationInterface
