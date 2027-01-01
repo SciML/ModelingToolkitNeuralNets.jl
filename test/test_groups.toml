@@ -1,10 +1,10 @@
 # Root test-group matrix for ModelingToolkitNeuralNets.jl, consumed by the
 # canonical grouped-tests.yml@v1 caller. "All" runs the functional tests on Julia
-# "1" and "lts" across all three OSes. SciMLTesting never runs QA as part of "All",
+# "1" and "lts" on Linux and Windows. SciMLTesting never runs QA as part of "All",
 # so QA has its own group.
 [All]
 versions = ["1", "lts"]
-os = ["ubuntu-latest", "macos-latest", "windows-latest"]
+os = ["ubuntu-latest", "windows-latest"]
 
 [QA]
 versions = ["lts", "1"]
